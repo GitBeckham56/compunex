@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+/* Modo oscuro: se activa con la clase "dark" en <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Colores de la interfaz como variables.
+ * Así un mismo componente se ve bien en modo claro y en modo oscuro.
+ */
+:root {
+  --fondo: #f1f5f9;
+  --superficie: #ffffff;
+  --superficie-2: #f8fafc;
+  --borde: #e2e8f0;
+  --borde-fuerte: #cbd5e1;
+  --texto: #0f172a;
+  --texto-2: #475569;
+  --texto-3: #94a3b8;
+}
+
+.dark {
+  --fondo: #0b1220;
+  --superficie: #111a2e;
+  --superficie-2: #17223a;
+  --borde: #233049;
+  --borde-fuerte: #334360;
+  --texto: #e5ecf6;
+  --texto-2: #9fb0c8;
+  --texto-3: #6b7d99;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-fondo: var(--fondo);
+  --color-superficie: var(--superficie);
+  --color-superficie-2: var(--superficie-2);
+  --color-borde: var(--borde);
+  --color-borde-fuerte: var(--borde-fuerte);
+  --color-texto: var(--texto);
+  --color-texto-2: var(--texto-2);
+  --color-texto-3: var(--texto-3);
+}
+
+@theme {
+  --font-sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --animate-entrar: entrar 0.25s ease-out;
+}
+
+@keyframes entrar {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+body {
+  @apply bg-fondo text-texto antialiased;
+}
+
+/* Al imprimir un comprobante: solo su contenido, siempre en colores claros */
+@media print {
+  :root, .dark {
+    --superficie: #fff; --superficie-2: #f8fafc; --borde: #e2e8f0;
+    --texto: #000; --texto-2: #334155; --texto-3: #64748b;
+  }
+  body * { visibility: hidden; }
+  .zona-impresion, .zona-impresion * { visibility: visible; }
+  .zona-impresion { position: absolute; inset: 0; background: #fff; }
+  .no-imprimir { display: none !important; }
+}

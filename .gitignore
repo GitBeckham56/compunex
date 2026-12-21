@@ -1,0 +1,20 @@
+# Dependencias
+node_modules/
+
+# Contraseñas y configuración local (NUNCA subir)
+.env
+
+# Archivos generados
+dist/
+coverage/
+
+# Bases de datos y backups de Firebird
+*.fdb
+*.FDB
+*.fbk
+
+# Sistema y editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

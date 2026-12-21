@@ -1,0 +1,166 @@
+/* =====================================================================
+   V5 - DATOS DE PRUEBA
+   Proyecto : Tienda de Computadoras
+   Motor    : Firebird 5.0
+
+   Ejecutar UNA sola vez sobre una base recién creada (los números de
+   ID asumen que las tablas están vacías).
+   Todos los nombres, DNI y RUC son inventados.
+
+   Usuarios de la página (contraseña de prueba para los tres: Tienda2026!)
+     admin      -> ADMIN
+     vendedor1  -> VENDEDOR
+     almacen1   -> ALMACEN
+   ===================================================================== */
+
+
+/* ---------- Catálogos ---------- */
+
+INSERT INTO CATEGORIAS (NOMBRE, DESCRIPCION) VALUES ('Laptops', 'Computadoras portátiles');
+INSERT INTO CATEGORIAS (NOMBRE, DESCRIPCION) VALUES ('Computadoras de escritorio', 'PCs y equipos todo en uno');
+INSERT INTO CATEGORIAS (NOMBRE, DESCRIPCION) VALUES ('Monitores', 'Pantallas y monitores');
+INSERT INTO CATEGORIAS (NOMBRE, DESCRIPCION) VALUES ('Componentes', 'Memorias, procesadores, tarjetas de video');
+INSERT INTO CATEGORIAS (NOMBRE, DESCRIPCION) VALUES ('Periféricos', 'Mouse, teclados, audífonos');
+INSERT INTO CATEGORIAS (NOMBRE, DESCRIPCION) VALUES ('Almacenamiento', 'Discos SSD, HDD y memorias USB');
+
+INSERT INTO MARCAS (NOMBRE) VALUES ('Lenovo');
+INSERT INTO MARCAS (NOMBRE) VALUES ('HP');
+INSERT INTO MARCAS (NOMBRE) VALUES ('Dell');
+INSERT INTO MARCAS (NOMBRE) VALUES ('ASUS');
+INSERT INTO MARCAS (NOMBRE) VALUES ('Acer');
+INSERT INTO MARCAS (NOMBRE) VALUES ('Logitech');
+INSERT INTO MARCAS (NOMBRE) VALUES ('Kingston');
+INSERT INTO MARCAS (NOMBRE) VALUES ('Samsung');
+
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('Efectivo');
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('Tarjeta de débito');
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('Tarjeta de crédito');
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('Yape');
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('Plin');
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('Transferencia bancaria');
+
+
+/* ---------- Empleados y usuarios ---------- */
+
+INSERT INTO EMPLEADOS (DNI, NOMBRES, APELLIDOS, CARGO, TELEFONO, EMAIL)
+VALUES ('45879632', 'Carlos', 'Ramírez Torres', 'Administrador', '987654321', 'carlos.ramirez@tiendapc.pe');
+INSERT INTO EMPLEADOS (DNI, NOMBRES, APELLIDOS, CARGO, TELEFONO, EMAIL)
+VALUES ('47123658', 'Lucía', 'Mendoza Quispe', 'Vendedora', '976543210', 'lucia.mendoza@tiendapc.pe');
+INSERT INTO EMPLEADOS (DNI, NOMBRES, APELLIDOS, CARGO, TELEFONO, EMAIL)
+VALUES ('42356987', 'Jorge', 'Salazar Huamán', 'Encargado de almacén', '965432109', 'jorge.salazar@tiendapc.pe');
+
+-- Hash bcrypt de la contraseña de prueba "Tienda2026!"
+INSERT INTO USUARIOS (ID_EMPLEADO, USERNAME, CLAVE_HASH, ROL)
+VALUES (1, 'admin', '$2b$10$bKtNsZFHc87/dQgMkbKuxuU5e7jY/GxcRGd/Bk0KasiA1NVxwzywe', 'ADMIN');
+INSERT INTO USUARIOS (ID_EMPLEADO, USERNAME, CLAVE_HASH, ROL)
+VALUES (2, 'vendedor1', '$2b$10$bKtNsZFHc87/dQgMkbKuxuU5e7jY/GxcRGd/Bk0KasiA1NVxwzywe', 'VENDEDOR');
+INSERT INTO USUARIOS (ID_EMPLEADO, USERNAME, CLAVE_HASH, ROL)
+VALUES (3, 'almacen1', '$2b$10$bKtNsZFHc87/dQgMkbKuxuU5e7jY/GxcRGd/Bk0KasiA1NVxwzywe', 'ALMACEN');
+
+
+/* ---------- Clientes ---------- */
+
+-- Cliente genérico para boletas sin datos del comprador
+INSERT INTO CLIENTES (TIPO_DOC, NUM_DOC, NOMBRE)
+VALUES ('DNI', '00000000', 'CLIENTE VARIOS');
+INSERT INTO CLIENTES (TIPO_DOC, NUM_DOC, NOMBRE, TELEFONO, EMAIL, DIRECCION)
+VALUES ('DNI', '71234567', 'María Fernández Rojas', '912345678', 'maria.fernandez@correo.com', 'Av. Arequipa 1234, Lince');
+INSERT INTO CLIENTES (TIPO_DOC, NUM_DOC, NOMBRE, TELEFONO, EMAIL, DIRECCION)
+VALUES ('DNI', '70345612', 'Andrés Vargas Paredes', '923456789', 'andres.vargas@correo.com', 'Jr. Huancavelica 456, Cercado de Lima');
+INSERT INTO CLIENTES (TIPO_DOC, NUM_DOC, NOMBRE, TELEFONO, EMAIL, DIRECCION)
+VALUES ('RUC', '20601234567', 'Innova Soluciones Digitales S.A.C.', '014567890', 'compras@innovasd.pe', 'Calle Las Begonias 789, San Isidro');
+INSERT INTO CLIENTES (TIPO_DOC, NUM_DOC, NOMBRE, TELEFONO, EMAIL, DIRECCION)
+VALUES ('RUC', '10456789123', 'Rosa Gutiérrez Chávez', '934567890', 'rosa.gutierrez@correo.com', 'Av. Brasil 2020, Pueblo Libre');
+
+
+/* ---------- Proveedores ---------- */
+
+INSERT INTO PROVEEDORES (RUC, RAZON_SOCIAL, CONTACTO, TELEFONO, EMAIL, DIRECCION)
+VALUES ('20512345678', 'Distribuidora Tecnológica Andina S.A.C.', 'Raúl Paredes', '016543210',
+        'ventas@dtandina.pe', 'Av. Nicolás de Piérola 555, Cercado de Lima');
+INSERT INTO PROVEEDORES (RUC, RAZON_SOCIAL, CONTACTO, TELEFONO, EMAIL, DIRECCION)
+VALUES ('20587654321', 'Importaciones Sierra Digital E.I.R.L.', 'Ana Choque', '017654321',
+        'pedidos@sierradigital.pe', 'Av. Garcilaso de la Vega 1300, Cercado de Lima');
+
+
+/* ---------- Productos (precios en soles, IGV incluido) ---------- */
+-- El stock empieza en 0; se llena con las compras de abajo.
+
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('LAP-LEN-001', 'Laptop Lenovo IdeaPad 3 15" Core i5 16GB 512GB SSD', 1, 1, 2799.00, 3, 12);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('LAP-HP-001', 'Laptop HP 15 Ryzen 5 8GB 512GB SSD', 1, 2, 2299.00, 3, 12);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('LAP-ASU-001', 'Laptop ASUS TUF Gaming F15 Core i7 16GB RTX 4050', 1, 4, 4999.00, 3, 24);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('PC-DEL-001', 'PC Dell OptiPlex Core i5 16GB 512GB SSD', 2, 3, 3299.00, 2, 12);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('MON-SAM-001', 'Monitor Samsung 24" Full HD IPS 75Hz', 3, 8, 549.00, 5, 12);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('MON-ACE-001', 'Monitor Acer 27" QHD 165Hz', 3, 5, 1099.00, 3, 12);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('MEM-KIN-001', 'Memoria RAM Kingston Fury 16GB DDR4 3200MHz', 4, 7, 189.00, 10, 36);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('SSD-KIN-001', 'SSD Kingston NV2 1TB NVMe', 6, 7, 279.00, 10, 36);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('PER-LOG-001', 'Mouse inalámbrico Logitech M185', 5, 6, 59.00, 10, 12);
+INSERT INTO PRODUCTOS (SKU, NOMBRE, ID_CATEGORIA, ID_MARCA, PRECIO_VENTA, STOCK_MINIMO, GARANTIA_MESES)
+VALUES ('PER-LOG-002', 'Teclado USB Logitech K120', 5, 6, 49.00, 10, 12);
+
+COMMIT;
+
+
+/* ---------- Compras, ventas y una anulación (usando los procedimientos) ---------- */
+
+SET TERM ^ ;
+
+EXECUTE BLOCK
+AS
+  DECLARE VARIABLE V_ID  INTEGER;
+  DECLARE VARIABLE V_CTX INTEGER;
+BEGIN
+  -- El almacenero registra las compras
+  V_CTX = RDB$SET_CONTEXT('USER_SESSION', 'APP_USUARIO', 'almacen1');
+
+  EXECUTE PROCEDURE SP_CREAR_COMPRA(1, 3, 'F001-00001234') RETURNING_VALUES :V_ID;
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID, 1, 10, 2150.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID, 2,  8, 1750.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID, 3,  4, 3900.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID, 4,  5, 2500.00);
+
+  EXECUTE PROCEDURE SP_CREAR_COMPRA(2, 3, 'E001-00000567') RETURNING_VALUES :V_ID;
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID,  5, 15, 390.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID,  6,  6, 820.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID,  7, 30, 120.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID,  8, 25, 185.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID,  9, 50,  32.00);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA(:V_ID, 10,  8,  28.00);
+
+  -- La vendedora registra las ventas
+  V_CTX = RDB$SET_CONTEXT('USER_SESSION', 'APP_USUARIO', 'vendedor1');
+
+  -- Venta 1: boleta, pago con tarjeta de débito
+  EXECUTE PROCEDURE SP_CREAR_VENTA('BOLETA', 2, 2, 2) RETURNING_VALUES :V_ID;
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID, 1, 1);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID, 9, 1);
+
+  -- Venta 2: factura a empresa, pago por transferencia
+  EXECUTE PROCEDURE SP_CREAR_VENTA('FACTURA', 4, 2, 6) RETURNING_VALUES :V_ID;
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID,  4, 3);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID,  5, 3);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID, 10, 3);
+
+  -- Venta 3: boleta a cliente varios, pago en efectivo
+  EXECUTE PROCEDURE SP_CREAR_VENTA('BOLETA', 1, 2, 1) RETURNING_VALUES :V_ID;
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID, 7, 2);
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID, 8, 1);
+
+  -- Venta 4: boleta pagada con Yape y luego anulada
+  EXECUTE PROCEDURE SP_CREAR_VENTA('BOLETA', 3, 2, 4) RETURNING_VALUES :V_ID;
+  EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(:V_ID, 3, 1);
+  EXECUTE PROCEDURE SP_ANULAR_VENTA(:V_ID, 'El cliente desistió de la compra');
+END^
+
+SET TERM ; ^
+
+COMMIT;

@@ -1,0 +1,450 @@
+/* =====================================================================
+   V3 - EXCEPCIONES, PROCEDIMIENTOS ALMACENADOS Y TRIGGERS
+   Proyecto : Tienda de Computadoras
+   Motor    : Firebird 5.0
+
+   Reglas de negocio que se cumplen aquí:
+   - El stock SOLO cambia con compras, ventas y anulaciones.
+   - No se puede vender más de lo que hay en stock.
+   - Una FACTURA solo se emite a clientes con RUC.
+   - Las ventas no se borran: se anulan y el stock se devuelve.
+   - Los precios de venta ya incluyen el IGV (18 %).
+
+   Cómo se usan desde el backend (todo dentro de UNA transacción):
+     1) EXECUTE PROCEDURE SP_CREAR_VENTA(...)            -> devuelve ID_VENTA_NUEVA
+     2) EXECUTE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA(...) -> una vez por producto
+     3) COMMIT  (si algo falla: ROLLBACK y no queda nada a medias)
+   ===================================================================== */
+
+
+/* ---------------------------------------------------------------------
+   1. EXCEPCIONES (mensajes de error claros para la página)
+   --------------------------------------------------------------------- */
+
+CREATE EXCEPTION E_REGISTRO_NO_EXISTE   'El registro solicitado no existe.';
+CREATE EXCEPTION E_REGISTRO_INACTIVO    'El registro está inactivo.';
+CREATE EXCEPTION E_DATO_INVALIDO        'Uno de los datos enviados no es válido.';
+CREATE EXCEPTION E_STOCK_INSUFICIENTE   'No hay stock suficiente.';
+CREATE EXCEPTION E_VENTA_ANULADA        'La venta está anulada y no se puede modificar.';
+CREATE EXCEPTION E_FACTURA_REQUIERE_RUC 'Para emitir FACTURA el cliente debe tener RUC.';
+CREATE EXCEPTION E_COSTO_MAYOR_PRECIO   'El costo de compra no puede ser mayor que el precio de venta.';
+
+COMMIT;
+
+
+SET TERM ^ ;
+
+/* ---------------------------------------------------------------------
+   2. PROCEDIMIENTOS DE VENTAS
+   SQL SECURITY DEFINER: el procedimiento trabaja con los permisos de su
+   dueño. Así el usuario de la aplicación solo necesita permiso para
+   EJECUTARLO y no para modificar el stock directamente (BD-SEG-01).
+   --------------------------------------------------------------------- */
+
+-- Recalcula SUBTOTAL, IGV y TOTAL de una venta a partir de su detalle.
+-- Uso interno (lo llaman los otros procedimientos).
+CREATE PROCEDURE SP_RECALCULAR_VENTA (P_ID_VENTA INTEGER)
+SQL SECURITY DEFINER
+AS
+  DECLARE VARIABLE V_TOTAL    NUMERIC(12,2);
+  DECLARE VARIABLE V_SUBTOTAL NUMERIC(12,2);
+BEGIN
+  SELECT COALESCE(SUM(CANTIDAD * PRECIO_UNITARIO), 0)
+    FROM DETALLE_VENTA
+   WHERE ID_VENTA = :P_ID_VENTA
+    INTO :V_TOTAL;
+
+  -- El precio ya incluye IGV: subtotal = total / 1.18
+  V_SUBTOTAL = ROUND(V_TOTAL / 1.18, 2);
+
+  UPDATE VENTAS
+     SET TOTAL    = :V_TOTAL,
+         SUBTOTAL = :V_SUBTOTAL,
+         IGV      = :V_TOTAL - :V_SUBTOTAL
+   WHERE ID_VENTA = :P_ID_VENTA;
+END^
+
+
+-- Crea la cabecera de una venta y devuelve su número.
+CREATE PROCEDURE SP_CREAR_VENTA (
+  P_TIPO_COMPROBANTE VARCHAR(7),
+  P_ID_CLIENTE       INTEGER,
+  P_ID_EMPLEADO      INTEGER,
+  P_ID_METODO_PAGO   INTEGER
+)
+RETURNS (ID_VENTA_NUEVA INTEGER)
+SQL SECURITY DEFINER
+AS
+  DECLARE VARIABLE V_TIPO_DOC VARCHAR(3);
+BEGIN
+  SELECT TIPO_DOC
+    FROM CLIENTES
+   WHERE ID_CLIENTE = :P_ID_CLIENTE
+     AND ACTIVO = TRUE
+    INTO :V_TIPO_DOC;
+
+  IF (V_TIPO_DOC IS NULL) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'El cliente no existe o está inactivo.';
+
+  IF (P_TIPO_COMPROBANTE = 'FACTURA' AND V_TIPO_DOC <> 'RUC') THEN
+    EXCEPTION E_FACTURA_REQUIERE_RUC;
+
+  INSERT INTO VENTAS (TIPO_COMPROBANTE, ID_CLIENTE, ID_EMPLEADO, ID_METODO_PAGO)
+  VALUES (:P_TIPO_COMPROBANTE, :P_ID_CLIENTE, :P_ID_EMPLEADO, :P_ID_METODO_PAGO)
+  RETURNING ID_VENTA INTO :ID_VENTA_NUEVA;
+END^
+
+
+-- Agrega un producto a una venta: valida stock, descuenta stock,
+-- registra el movimiento en el kardex y recalcula los totales.
+CREATE PROCEDURE SP_AGREGAR_PRODUCTO_VENTA (
+  P_ID_VENTA    INTEGER,
+  P_ID_PRODUCTO INTEGER,
+  P_CANTIDAD    INTEGER
+)
+SQL SECURITY DEFINER
+AS
+  DECLARE VARIABLE V_ESTADO VARCHAR(10);
+  DECLARE VARIABLE V_NOMBRE VARCHAR(150);
+  DECLARE VARIABLE V_PRECIO NUMERIC(12,2);
+  DECLARE VARIABLE V_STOCK  INTEGER;
+  DECLARE VARIABLE V_ACTIVO BOOLEAN;
+BEGIN
+  IF (P_CANTIDAD IS NULL OR P_CANTIDAD <= 0) THEN
+    EXCEPTION E_DATO_INVALIDO 'La cantidad debe ser mayor que cero.';
+
+  -- 1. La venta debe existir y no estar anulada
+  SELECT ESTADO FROM VENTAS WHERE ID_VENTA = :P_ID_VENTA INTO :V_ESTADO;
+  IF (V_ESTADO IS NULL) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'La venta no existe.';
+  IF (V_ESTADO = 'ANULADA') THEN
+    EXCEPTION E_VENTA_ANULADA;
+
+  -- 2. El producto debe existir, estar activo y tener stock
+  SELECT NOMBRE, PRECIO_VENTA, STOCK, ACTIVO
+    FROM PRODUCTOS
+   WHERE ID_PRODUCTO = :P_ID_PRODUCTO
+    INTO :V_NOMBRE, :V_PRECIO, :V_STOCK, :V_ACTIVO;
+
+  IF (V_NOMBRE IS NULL) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'El producto no existe.';
+  IF (V_ACTIVO = FALSE) THEN
+    EXCEPTION E_REGISTRO_INACTIVO 'El producto ' || V_NOMBRE || ' está inactivo.';
+  IF (V_STOCK < P_CANTIDAD) THEN
+    EXCEPTION E_STOCK_INSUFICIENTE
+      'Stock insuficiente para ' || V_NOMBRE || '. Disponible: ' || V_STOCK;
+
+  -- 3. Si el producto ya estaba en la venta se suma la cantidad;
+  --    si no, se agrega una línea nueva con el precio actual.
+  UPDATE DETALLE_VENTA
+     SET CANTIDAD = CANTIDAD + :P_CANTIDAD
+   WHERE ID_VENTA = :P_ID_VENTA
+     AND ID_PRODUCTO = :P_ID_PRODUCTO;
+
+  IF (ROW_COUNT = 0) THEN
+    INSERT INTO DETALLE_VENTA (ID_VENTA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO)
+    VALUES (:P_ID_VENTA, :P_ID_PRODUCTO, :P_CANTIDAD, :V_PRECIO);
+
+  -- 4. Descontar stock (el dominio D_STOCK impide que quede negativo)
+  UPDATE PRODUCTOS
+     SET STOCK = STOCK - :P_CANTIDAD
+   WHERE ID_PRODUCTO = :P_ID_PRODUCTO
+  RETURNING STOCK INTO :V_STOCK;
+
+  -- 5. Registrar en el kardex
+  INSERT INTO MOVIMIENTOS_INVENTARIO (ID_PRODUCTO, TIPO, CANTIDAD, STOCK_RESULTANTE, MOTIVO, USUARIO)
+  VALUES (:P_ID_PRODUCTO, 'SALIDA', :P_CANTIDAD, :V_STOCK,
+          'Venta N° ' || :P_ID_VENTA,
+          COALESCE(RDB$GET_CONTEXT('USER_SESSION', 'APP_USUARIO'), CURRENT_USER));
+
+  -- 6. Actualizar totales
+  EXECUTE PROCEDURE SP_RECALCULAR_VENTA(:P_ID_VENTA);
+END^
+
+
+-- Anula una venta y devuelve al stock todos sus productos.
+CREATE PROCEDURE SP_ANULAR_VENTA (
+  P_ID_VENTA INTEGER,
+  P_MOTIVO   VARCHAR(200)
+)
+SQL SECURITY DEFINER
+AS
+  DECLARE VARIABLE V_ESTADO      VARCHAR(10);
+  DECLARE VARIABLE V_ID_PRODUCTO INTEGER;
+  DECLARE VARIABLE V_CANTIDAD    INTEGER;
+  DECLARE VARIABLE V_STOCK       INTEGER;
+BEGIN
+  IF (P_MOTIVO IS NULL OR TRIM(P_MOTIVO) = '') THEN
+    EXCEPTION E_DATO_INVALIDO 'Debe indicar el motivo de la anulación.';
+
+  SELECT ESTADO FROM VENTAS WHERE ID_VENTA = :P_ID_VENTA INTO :V_ESTADO;
+  IF (V_ESTADO IS NULL) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'La venta no existe.';
+  IF (V_ESTADO = 'ANULADA') THEN
+    EXCEPTION E_VENTA_ANULADA 'La venta ya estaba anulada.';
+
+  -- Devolver el stock de cada producto vendido
+  FOR SELECT ID_PRODUCTO, CANTIDAD
+        FROM DETALLE_VENTA
+       WHERE ID_VENTA = :P_ID_VENTA
+        INTO :V_ID_PRODUCTO, :V_CANTIDAD
+  DO
+  BEGIN
+    UPDATE PRODUCTOS
+       SET STOCK = STOCK + :V_CANTIDAD
+     WHERE ID_PRODUCTO = :V_ID_PRODUCTO
+    RETURNING STOCK INTO :V_STOCK;
+
+    INSERT INTO MOVIMIENTOS_INVENTARIO (ID_PRODUCTO, TIPO, CANTIDAD, STOCK_RESULTANTE, MOTIVO, USUARIO)
+    VALUES (:V_ID_PRODUCTO, 'ENTRADA', :V_CANTIDAD, :V_STOCK,
+            'Anulación de venta N° ' || :P_ID_VENTA,
+            COALESCE(RDB$GET_CONTEXT('USER_SESSION', 'APP_USUARIO'), CURRENT_USER));
+  END
+
+  UPDATE VENTAS
+     SET ESTADO           = 'ANULADA',
+         FECHA_ANULACION  = LOCALTIMESTAMP,
+         MOTIVO_ANULACION = :P_MOTIVO
+   WHERE ID_VENTA = :P_ID_VENTA;
+END^
+
+
+/* ---------------------------------------------------------------------
+   3. PROCEDIMIENTOS DE COMPRAS
+   --------------------------------------------------------------------- */
+
+-- Crea la cabecera de una compra y devuelve su número.
+CREATE PROCEDURE SP_CREAR_COMPRA (
+  P_ID_PROVEEDOR  INTEGER,
+  P_ID_EMPLEADO   INTEGER,
+  P_NUM_DOCUMENTO VARCHAR(20)
+)
+RETURNS (ID_COMPRA_NUEVA INTEGER)
+SQL SECURITY DEFINER
+AS
+BEGIN
+  IF (NOT EXISTS (SELECT 1 FROM PROVEEDORES
+                   WHERE ID_PROVEEDOR = :P_ID_PROVEEDOR AND ACTIVO = TRUE)) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'El proveedor no existe o está inactivo.';
+
+  INSERT INTO COMPRAS (ID_PROVEEDOR, ID_EMPLEADO, NUM_DOCUMENTO)
+  VALUES (:P_ID_PROVEEDOR, :P_ID_EMPLEADO, :P_NUM_DOCUMENTO)
+  RETURNING ID_COMPRA INTO :ID_COMPRA_NUEVA;
+END^
+
+
+-- Agrega un producto a una compra: aumenta el stock, actualiza el
+-- costo del producto, registra el kardex y recalcula el total.
+CREATE PROCEDURE SP_AGREGAR_PRODUCTO_COMPRA (
+  P_ID_COMPRA      INTEGER,
+  P_ID_PRODUCTO    INTEGER,
+  P_CANTIDAD       INTEGER,
+  P_COSTO_UNITARIO NUMERIC(12,2)
+)
+SQL SECURITY DEFINER
+AS
+  DECLARE VARIABLE V_NOMBRE       VARCHAR(150);
+  DECLARE VARIABLE V_PRECIO_VENTA NUMERIC(12,2);
+  DECLARE VARIABLE V_STOCK        INTEGER;
+BEGIN
+  IF (P_CANTIDAD IS NULL OR P_CANTIDAD <= 0) THEN
+    EXCEPTION E_DATO_INVALIDO 'La cantidad debe ser mayor que cero.';
+  IF (P_COSTO_UNITARIO IS NULL OR P_COSTO_UNITARIO <= 0) THEN
+    EXCEPTION E_DATO_INVALIDO 'El costo debe ser mayor que cero.';
+
+  IF (NOT EXISTS (SELECT 1 FROM COMPRAS WHERE ID_COMPRA = :P_ID_COMPRA)) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'La compra no existe.';
+
+  SELECT NOMBRE, PRECIO_VENTA
+    FROM PRODUCTOS
+   WHERE ID_PRODUCTO = :P_ID_PRODUCTO
+    INTO :V_NOMBRE, :V_PRECIO_VENTA;
+
+  IF (V_NOMBRE IS NULL) THEN
+    EXCEPTION E_REGISTRO_NO_EXISTE 'El producto no existe.';
+  IF (P_COSTO_UNITARIO > V_PRECIO_VENTA) THEN
+    EXCEPTION E_COSTO_MAYOR_PRECIO
+      'El costo de ' || V_NOMBRE || ' supera su precio de venta (S/ ' || V_PRECIO_VENTA || ').';
+
+  UPDATE DETALLE_COMPRA
+     SET CANTIDAD       = CANTIDAD + :P_CANTIDAD,
+         COSTO_UNITARIO = :P_COSTO_UNITARIO
+   WHERE ID_COMPRA = :P_ID_COMPRA
+     AND ID_PRODUCTO = :P_ID_PRODUCTO;
+
+  IF (ROW_COUNT = 0) THEN
+    INSERT INTO DETALLE_COMPRA (ID_COMPRA, ID_PRODUCTO, CANTIDAD, COSTO_UNITARIO)
+    VALUES (:P_ID_COMPRA, :P_ID_PRODUCTO, :P_CANTIDAD, :P_COSTO_UNITARIO);
+
+  UPDATE PRODUCTOS
+     SET STOCK         = STOCK + :P_CANTIDAD,
+         PRECIO_COMPRA = :P_COSTO_UNITARIO
+   WHERE ID_PRODUCTO = :P_ID_PRODUCTO
+  RETURNING STOCK INTO :V_STOCK;
+
+  INSERT INTO MOVIMIENTOS_INVENTARIO (ID_PRODUCTO, TIPO, CANTIDAD, STOCK_RESULTANTE, MOTIVO, USUARIO)
+  VALUES (:P_ID_PRODUCTO, 'ENTRADA', :P_CANTIDAD, :V_STOCK,
+          'Compra N° ' || :P_ID_COMPRA,
+          COALESCE(RDB$GET_CONTEXT('USER_SESSION', 'APP_USUARIO'), CURRENT_USER));
+
+  UPDATE COMPRAS
+     SET TOTAL = (SELECT COALESCE(SUM(CANTIDAD * COSTO_UNITARIO), 0)
+                    FROM DETALLE_COMPRA
+                   WHERE ID_COMPRA = :P_ID_COMPRA)
+   WHERE ID_COMPRA = :P_ID_COMPRA;
+END^
+
+
+/* ---------------------------------------------------------------------
+   4. TRIGGERS
+   --------------------------------------------------------------------- */
+
+-- Un producto nuevo siempre empieza con stock 0.
+-- El stock solo entra por compras (así el kardex siempre cuadra).
+CREATE TRIGGER TRG_PRODUCTOS_STOCK_INICIAL FOR PRODUCTOS
+ACTIVE BEFORE INSERT POSITION 0
+AS
+BEGIN
+  NEW.STOCK = 0;
+END^
+
+
+-- Auditoría de PRODUCTOS (BD-SEG-04)
+CREATE TRIGGER TRG_AUDITORIA_PRODUCTOS FOR PRODUCTOS
+ACTIVE AFTER INSERT OR UPDATE OR DELETE POSITION 10
+AS
+  DECLARE VARIABLE V_OPERACION VARCHAR(6);
+  DECLARE VARIABLE V_ID        INTEGER;
+  DECLARE VARIABLE V_ANTES     VARCHAR(1000);
+  DECLARE VARIABLE V_DESPUES   VARCHAR(1000);
+BEGIN
+  -- Si solo cambió el stock no se audita: eso ya queda en el kardex
+  IF (UPDATING
+      AND OLD.STOCK <> NEW.STOCK
+      AND OLD.PRECIO_VENTA = NEW.PRECIO_VENTA
+      AND OLD.PRECIO_COMPRA = NEW.PRECIO_COMPRA) THEN
+    EXIT;
+
+  IF (INSERTING) THEN V_OPERACION = 'INSERT';
+  ELSE IF (UPDATING) THEN V_OPERACION = 'UPDATE';
+  ELSE V_OPERACION = 'DELETE';
+
+  IF (NOT INSERTING) THEN
+  BEGIN
+    V_ID = OLD.ID_PRODUCTO;
+    V_ANTES = 'SKU=' || OLD.SKU || '; NOMBRE=' || OLD.NOMBRE
+           || '; PRECIO_COMPRA=' || OLD.PRECIO_COMPRA
+           || '; PRECIO_VENTA=' || OLD.PRECIO_VENTA
+           || '; STOCK=' || OLD.STOCK
+           || '; ACTIVO=' || CASE WHEN OLD.ACTIVO THEN 'SI' ELSE 'NO' END;
+  END
+
+  IF (NOT DELETING) THEN
+  BEGIN
+    V_ID = NEW.ID_PRODUCTO;
+    V_DESPUES = 'SKU=' || NEW.SKU || '; NOMBRE=' || NEW.NOMBRE
+             || '; PRECIO_COMPRA=' || NEW.PRECIO_COMPRA
+             || '; PRECIO_VENTA=' || NEW.PRECIO_VENTA
+             || '; STOCK=' || NEW.STOCK
+             || '; ACTIVO=' || CASE WHEN NEW.ACTIVO THEN 'SI' ELSE 'NO' END;
+  END
+
+  INSERT INTO AUDITORIA (TABLA, OPERACION, ID_REGISTRO, VALORES_ANTERIORES, VALORES_NUEVOS,
+                         USUARIO_BD, USUARIO_APP, IP_ORIGEN)
+  VALUES ('PRODUCTOS', :V_OPERACION, :V_ID, :V_ANTES, :V_DESPUES,
+          CURRENT_USER,
+          RDB$GET_CONTEXT('USER_SESSION', 'APP_USUARIO'),
+          RDB$GET_CONTEXT('SYSTEM', 'CLIENT_ADDRESS'));
+END^
+
+
+-- Auditoría de CLIENTES
+CREATE TRIGGER TRG_AUDITORIA_CLIENTES FOR CLIENTES
+ACTIVE AFTER INSERT OR UPDATE OR DELETE POSITION 10
+AS
+  DECLARE VARIABLE V_OPERACION VARCHAR(6);
+  DECLARE VARIABLE V_ID        INTEGER;
+  DECLARE VARIABLE V_ANTES     VARCHAR(1000);
+  DECLARE VARIABLE V_DESPUES   VARCHAR(1000);
+BEGIN
+  IF (INSERTING) THEN V_OPERACION = 'INSERT';
+  ELSE IF (UPDATING) THEN V_OPERACION = 'UPDATE';
+  ELSE V_OPERACION = 'DELETE';
+
+  IF (NOT INSERTING) THEN
+  BEGIN
+    V_ID = OLD.ID_CLIENTE;
+    V_ANTES = 'DOC=' || OLD.TIPO_DOC || ' ' || OLD.NUM_DOC
+           || '; NOMBRE=' || OLD.NOMBRE
+           || '; TELEFONO=' || COALESCE(OLD.TELEFONO, '')
+           || '; EMAIL=' || COALESCE(OLD.EMAIL, '')
+           || '; ACTIVO=' || CASE WHEN OLD.ACTIVO THEN 'SI' ELSE 'NO' END;
+  END
+
+  IF (NOT DELETING) THEN
+  BEGIN
+    V_ID = NEW.ID_CLIENTE;
+    V_DESPUES = 'DOC=' || NEW.TIPO_DOC || ' ' || NEW.NUM_DOC
+             || '; NOMBRE=' || NEW.NOMBRE
+             || '; TELEFONO=' || COALESCE(NEW.TELEFONO, '')
+             || '; EMAIL=' || COALESCE(NEW.EMAIL, '')
+             || '; ACTIVO=' || CASE WHEN NEW.ACTIVO THEN 'SI' ELSE 'NO' END;
+  END
+
+  INSERT INTO AUDITORIA (TABLA, OPERACION, ID_REGISTRO, VALORES_ANTERIORES, VALORES_NUEVOS,
+                         USUARIO_BD, USUARIO_APP, IP_ORIGEN)
+  VALUES ('CLIENTES', :V_OPERACION, :V_ID, :V_ANTES, :V_DESPUES,
+          CURRENT_USER,
+          RDB$GET_CONTEXT('USER_SESSION', 'APP_USUARIO'),
+          RDB$GET_CONTEXT('SYSTEM', 'CLIENT_ADDRESS'));
+END^
+
+
+-- Auditoría de VENTAS: registra cuando se crea, se anula o se borra.
+-- (Los cambios de totales al agregar productos no se auditan para no
+--  llenar la tabla de registros repetidos.)
+CREATE TRIGGER TRG_AUDITORIA_VENTAS FOR VENTAS
+ACTIVE AFTER INSERT OR UPDATE OR DELETE POSITION 10
+AS
+  DECLARE VARIABLE V_OPERACION VARCHAR(6);
+  DECLARE VARIABLE V_ID        INTEGER;
+  DECLARE VARIABLE V_ANTES     VARCHAR(1000);
+  DECLARE VARIABLE V_DESPUES   VARCHAR(1000);
+BEGIN
+  IF (UPDATING AND OLD.ESTADO = NEW.ESTADO) THEN
+    EXIT;
+
+  IF (INSERTING) THEN V_OPERACION = 'INSERT';
+  ELSE IF (UPDATING) THEN V_OPERACION = 'UPDATE';
+  ELSE V_OPERACION = 'DELETE';
+
+  IF (NOT INSERTING) THEN
+  BEGIN
+    V_ID = OLD.ID_VENTA;
+    V_ANTES = 'COMPROBANTE=' || OLD.TIPO_COMPROBANTE
+           || '; ID_CLIENTE=' || OLD.ID_CLIENTE
+           || '; TOTAL=' || OLD.TOTAL
+           || '; ESTADO=' || OLD.ESTADO;
+  END
+
+  IF (NOT DELETING) THEN
+  BEGIN
+    V_ID = NEW.ID_VENTA;
+    V_DESPUES = 'COMPROBANTE=' || NEW.TIPO_COMPROBANTE
+             || '; ID_CLIENTE=' || NEW.ID_CLIENTE
+             || '; TOTAL=' || NEW.TOTAL
+             || '; ESTADO=' || NEW.ESTADO
+             || '; MOTIVO=' || COALESCE(NEW.MOTIVO_ANULACION, '');
+  END
+
+  INSERT INTO AUDITORIA (TABLA, OPERACION, ID_REGISTRO, VALORES_ANTERIORES, VALORES_NUEVOS,
+                         USUARIO_BD, USUARIO_APP, IP_ORIGEN)
+  VALUES ('VENTAS', :V_OPERACION, :V_ID, :V_ANTES, :V_DESPUES,
+          CURRENT_USER,
+          RDB$GET_CONTEXT('USER_SESSION', 'APP_USUARIO'),
+          RDB$GET_CONTEXT('SYSTEM', 'CLIENT_ADDRESS'));
+END^
+
+SET TERM ; ^
+
+COMMIT;
